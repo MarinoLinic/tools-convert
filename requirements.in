@@ -1,0 +1,11 @@
+Pillow
+pillow-heif
+pypdfium2
+pypandoc-binary==1.17
+openpyxl
+python-calamine
+odfpy
+reportlab
+PyYAML
+tkinterdnd2
+resvg-py

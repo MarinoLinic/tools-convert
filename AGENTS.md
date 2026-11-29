@@ -1,5 +1,7 @@
 # File Convert maintenance
 
+The portable implementation is Rust under `src/`. Run the desktop with `cargo run --locked --release`. Use the same Rust engine for CLI and desktop routes. Keep batch I/O off the event thread and support exact-copy and no-clobber semantics. Existing Python features below are the parity reference while they are being ported. Release packaging is optional. Never claim format or platform parity without fixtures.
+
 File Convert is a Windows batch converter for local files, with an AI-oriented CLI and a separately packaged GUI. Keep both entry points on the directed registry in `file_convert/formats.py` and the same planner and executor in `file_convert/core.py`. Reuse the engine modules for new routes. The desktop theme, view marker motion, and DPI setup live in `file_convert/desktop.py`. The queue uses `file_convert/sizes.py` for display units and bitrate estimates. Probe media off the GUI thread and distinguish estimated bytes from completed output sizes.
 
 - Preserve existing source and destination files. Publish only a completed staged output. An individual failure must leave the remaining jobs runnable and report the failed input.

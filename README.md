@@ -8,7 +8,23 @@ File Convert converts local files in mixed batches. Add files or a folder, paste
 
 ![A completed mixed batch with its selected result open in Details](docs/screenshots/batch-completed.png)
 
-## Setup and launch
+## Rust desktop and command line
+
+Run `cargo run --locked --release` from this checkout. This opens the native Rust conversion queue on the host. Use `cargo run --locked --release -- --help` for the JSON command-line entry points. Once built, the binary can be opened directly.
+
+For headless work, add `--no-default-features` before `--` to skip desktop dependencies.
+
+```text
+cargo run --locked --release -- formats --from mp4
+cargo run --locked --release -- plan sample.mov --to mp4 --output-dir exports
+cargo run --locked --release -- convert sample.mov --to mp4 --output-dir exports
+```
+
+The Rust implementation supports exact copies and the listed image, audio, and video routes. FFmpeg must be available on PATH for encoding. Copies keep the original extension and bytes. The Rust command refuses output collisions and publishes only completed files. The queue paints before probing any conversion engines, virtualizes rows, and dispatches conversions off the UI thread.
+
+The legacy Windows launcher below covers document, PDF, spreadsheet, mixed-manifest, and configuration features while these are being ported. The Rust preview uses separate Cargo entry points and does not change the installed app.
+
+## Legacy Windows setup and launch
 
 Use 64-bit Windows with Python 3.12 and the Python launcher (`py -3.12`). FFmpeg and FFprobe on PATH provide video and audio conversion. Setup installs the pinned dependencies, including Pandoc, into the repository's `.venv`. It builds the branded, console-free `File Convert.exe` in `.local/app/File Convert/`. Double-click **Open File Convert.cmd** to start it. You can also launch or pin the executable itself.
 

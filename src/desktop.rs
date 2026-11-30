@@ -1,11 +1,15 @@
-use crate::{TARGETS, execute, plan};
+use crate::{Input, Options, Request, TARGETS, batch, formats, options, route_for, source_format};
 use anyhow::Result;
 use eframe::egui;
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke,
     StrokeKind, pos2, vec2,
 };
-use std::{path::PathBuf, sync::mpsc};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock, mpsc},
+};
 
 const PAPER: Color32 = Color32::from_rgb(242, 244, 248);
 const CARD: Color32 = Color32::from_rgb(253, 253, 254);
@@ -19,6 +23,103 @@ const RAIL_TEXT: Color32 = Color32::from_rgb(249, 251, 255);
 const RAIL_MUTED: Color32 = Color32::from_rgb(177, 191, 215);
 const RAIL_RULE: Color32 = Color32::from_rgb(58, 74, 103);
 const ROW_HEIGHT: f32 = 57.;
+
+fn clipboard() -> Result<Intake> {
+    use anyhow::{Context, ensure};
+    use image::{DynamicImage, RgbaImage};
+    use std::io::Cursor;
+
+    let mut clipboard = arboard::Clipboard::new().context("Open the system clipboard")?;
+    if let Ok(paths) = clipboard.get().file_list()
+        && !paths.is_empty()
+    {
+        return Ok(Intake::Files(batch::scan(&paths, true, "same")?));
+    }
+    if let Ok(image) = clipboard.get_image() {
+        let width = u32::try_from(image.width)?;
+        let height = u32::try_from(image.height)?;
+        let pixels = RgbaImage::from_raw(width, height, image.bytes.into_owned())
+            .context("The clipboard image had invalid dimensions")?;
+        let mut bytes = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(pixels).write_to(&mut bytes, image::ImageFormat::Png)?;
+        return Ok(Intake::ClipboardImage(bytes.into_inner().into()));
+    }
+    let text = clipboard
+        .get_text()
+        .context("The clipboard has no readable files, image, or text")?;
+    let paths: Vec<PathBuf> = text
+        .lines()
+        .map(|line| line.trim().trim_matches('"'))
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    if !paths.is_empty() && paths.iter().all(|path| path.is_absolute() && path.exists()) {
+        return Ok(Intake::Files(batch::scan(&paths, true, "same")?));
+    }
+    ensure!(!text.is_empty(), "The clipboard is empty.");
+    ensure!(
+        text.len() <= batch::MAX_INLINE_INPUT,
+        "Clipboard text exceeds 16 MiB. Save it to a file and add it."
+    );
+    Ok(Intake::ClipboardText(PasteDraft::new(text)))
+}
+
+fn open_folder(path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use std::{ffi::c_void, ptr};
+        #[link(name = "shell32")]
+        unsafe extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut c_void,
+                operation: *const u16,
+                file: *const u16,
+                params: *const u16,
+                directory: *const u16,
+                show: i32,
+            ) -> *mut c_void;
+        }
+        let path: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // The path is UTF-16, null-terminated, and alive for the call. Leaving
+        // the operation null lets Windows use the registered folder handler.
+        let result = unsafe {
+            ShellExecuteW(
+                ptr::null_mut(),
+                ptr::null(),
+                path.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                1,
+            )
+        };
+        anyhow::ensure!(result as usize > 32, "Could not open the output folder.");
+    }
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("/usr/bin/open")
+        .arg(path)
+        .spawn()?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    std::process::Command::new("xdg-open").arg(path).spawn()?;
+    Ok(())
+}
+
+struct PasteDraft {
+    data: Arc<[u8]>,
+    preview: String,
+    format: &'static str,
+}
+
+impl PasteDraft {
+    fn new(text: String) -> Self {
+        let preview: String = text.chars().take(1500).collect();
+        Self {
+            data: text.into_bytes().into(),
+            preview,
+            format: "txt",
+        }
+    }
+}
 
 fn icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("app-icon.png"))
@@ -75,7 +176,11 @@ struct Desktop {
     output: Option<PathBuf>,
     worker: Option<mpsc::Receiver<(usize, Outcome)>>,
     destination_picker: Option<mpsc::Receiver<Option<PathBuf>>>,
-    inputs_picker: Option<mpsc::Receiver<Vec<PathBuf>>>,
+    inputs_picker: Option<mpsc::Receiver<Result<Intake>>>,
+    intake_error: Option<String>,
+    clipboard_draft: Option<PasteDraft>,
+    clipboard_number: usize,
+    review_expand: bool,
     target: usize,
     remaining: usize,
     saved: usize,
@@ -84,7 +189,23 @@ struct Desktop {
 
 struct Row {
     path: PathBuf,
+    clipboard: Option<Input>,
+    rule: Option<Request>,
     outcome: Outcome,
+}
+
+enum Intake {
+    Files(Vec<PathBuf>),
+    Manifest(Vec<Request>),
+    ClipboardImage(Arc<[u8]>),
+    ClipboardText(PasteDraft),
+}
+
+#[derive(Clone, Copy)]
+enum Picker {
+    Files,
+    Folder,
+    Manifest,
 }
 
 enum Outcome {
@@ -131,6 +252,26 @@ impl Outcome {
 }
 
 impl Row {
+    fn target<'a>(&'a self, batch_target: &'static str) -> &'a str {
+        self.rule
+            .as_ref()
+            .map_or(batch_target, |request| request.target.as_str())
+    }
+
+    fn request(&self, target: &'static str) -> Request {
+        self.rule
+            .clone()
+            .unwrap_or_else(|| self.default_request(target))
+    }
+
+    fn default_request(&self, target: &'static str) -> Request {
+        let mut request = Request::new(&self.path, target);
+        if let Some(clipboard) = &self.clipboard {
+            request.source = clipboard.clone();
+        }
+        request
+    }
+
     fn format(&self) -> String {
         self.path
             .extension()
@@ -142,10 +283,18 @@ impl Row {
 
 impl Desktop {
     fn add(&mut self, paths: Vec<PathBuf>) {
+        let mut known: HashSet<_> = self
+            .rows
+            .iter()
+            .filter(|row| row.clipboard.is_none())
+            .map(|row| row.path.clone())
+            .collect();
         for path in paths {
-            if !self.rows.iter().any(|row| row.path == path) {
+            if known.insert(path.clone()) {
                 self.rows.push(Row {
                     path,
+                    clipboard: None,
+                    rule: None,
                     outcome: Outcome::Ready,
                 });
             }
@@ -155,14 +304,159 @@ impl Desktop {
         }
     }
 
-    fn pick_files(&mut self, ctx: &egui::Context) {
+    fn add_clipboard(&mut self, kind: &str, format: &str, payload: Arc<[u8]>) {
+        self.clipboard_number += 1;
+        let path = PathBuf::from(format!(
+            "Clipboard {kind} {}.{format}",
+            self.clipboard_number
+        ));
+        let source = Input::Bytes {
+            name: path.as_os_str().to_owned(),
+            payload,
+            default_directory: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(|home| PathBuf::from(home).join("Documents").join("Converted")),
+        };
+        self.rows.push(Row {
+            path,
+            clipboard: Some(source),
+            rule: None,
+            outcome: Outcome::Ready,
+        });
+        self.selected = Some(self.rows.len() - 1);
+    }
+
+    fn clipboard_dialog(&mut self, ctx: &egui::Context) {
+        let Some(draft) = &mut self.clipboard_draft else {
+            return;
+        };
+        let modal = egui::Modal::new(egui::Id::unique("paste-text"))
+            .backdrop_color(Color32::from_rgba_unmultiplied(22, 33, 55, 140))
+            .frame(
+                Frame::new()
+                    .fill(CARD)
+                    .stroke(Stroke::new(1., LINE))
+                    .inner_margin(20)
+                    .corner_radius(10),
+            )
+            .show(ctx, |ui| {
+                ui.set_min_width(365.);
+                ui.heading("Paste text");
+                ui.add_space(9.);
+                ui.horizontal(|ui| {
+                    ui.label("Source format");
+                    egui::ComboBox::from_id_salt("clipboard-format")
+                        .selected_text(format_label(draft.format))
+                        .show_ui(ui, |ui| {
+                            for format in
+                                ["txt", "md", "csv", "tsv", "json", "jsonl", "yaml", "html"]
+                            {
+                                ui.selectable_value(
+                                    &mut draft.format,
+                                    format,
+                                    format_label(format),
+                                );
+                            }
+                        });
+                });
+                ui.add_space(8.);
+                egui::Frame::new()
+                    .fill(PAPER)
+                    .inner_margin(10)
+                    .corner_radius(6)
+                    .show(ui, |ui| {
+                        ui.set_min_width(345.);
+                        egui::ScrollArea::vertical()
+                            .max_height(128.)
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(&draft.preview).monospace().size(12.));
+                            });
+                    });
+                ui.add_space(10.);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Add to queue").color(Color32::WHITE).strong(),
+                            )
+                            .fill(BLUE),
+                        )
+                        .clicked()
+                    {
+                        return Some(true);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        return Some(false);
+                    }
+                    None
+                })
+                .inner
+            });
+        if modal.inner.is_some() || modal.should_close() {
+            if let Some(draft) = self.clipboard_draft.take()
+                && modal.inner == Some(true)
+            {
+                self.add_clipboard("text", draft.format, draft.data);
+            }
+        }
+    }
+
+    fn intake(
+        &mut self,
+        ctx: &egui::Context,
+        work: impl FnOnce() -> Result<Intake> + Send + 'static,
+    ) {
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
+        self.intake_error = None;
         self.inputs_picker = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(rfd::FileDialog::new().pick_files().unwrap_or_default());
+            let _ = tx.send(work());
             ctx.request_repaint();
         });
+    }
+
+    fn pick(&mut self, ctx: &egui::Context, kind: Picker) {
+        self.intake(ctx, move || {
+            let dialog = rfd::FileDialog::new();
+            match kind {
+                Picker::Files => Ok(Intake::Files(dialog.pick_files().unwrap_or_default())),
+                Picker::Folder => match dialog.pick_folder() {
+                    Some(folder) => Ok(Intake::Files(batch::scan(&[folder], true, "same")?)),
+                    None => Ok(Intake::Files(Vec::new())),
+                },
+                Picker::Manifest => match dialog
+                    .add_filter("Conversion manifest", &["json"])
+                    .pick_file()
+                {
+                    Some(path) => Ok(Intake::Manifest(batch::read_manifest(
+                        &path,
+                        &Options::default(),
+                    )?)),
+                    None => Ok(Intake::Files(Vec::new())),
+                },
+            }
+        });
+    }
+
+    fn pick_files(&mut self, ctx: &egui::Context) {
+        self.pick(ctx, Picker::Files);
+    }
+
+    fn add_manifest(&mut self, requests: Vec<Request>) {
+        for request in requests {
+            let Some(path) = request.source.path().map(|path| path.to_owned()) else {
+                continue;
+            };
+            self.rows.push(Row {
+                path,
+                clipboard: None,
+                rule: Some(request),
+                outcome: Outcome::Ready,
+            });
+        }
+        if self.selected.is_none() && !self.rows.is_empty() {
+            self.selected = Some(0);
+        }
     }
 
     fn choose_destination(&mut self, ctx: &egui::Context) {
@@ -187,9 +481,17 @@ impl Desktop {
     fn poll(&mut self, ctx: &egui::Context) {
         if let Some(result) = self.inputs_picker.as_ref().map(|rx| rx.try_recv()) {
             match result {
-                Ok(paths) => {
+                Ok(result) => {
                     self.inputs_picker = None;
-                    self.add(paths);
+                    match result {
+                        Ok(Intake::Files(paths)) => self.add(paths),
+                        Ok(Intake::Manifest(requests)) => self.add_manifest(requests),
+                        Ok(Intake::ClipboardImage(bytes)) => {
+                            self.add_clipboard("image", "png", bytes)
+                        }
+                        Ok(Intake::ClipboardText(draft)) => self.clipboard_draft = Some(draft),
+                        Err(error) => self.intake_error = Some(format!("{error:#}")),
+                    }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.inputs_picker = None,
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -254,34 +556,52 @@ impl Desktop {
     }
 
     fn run_batch(&mut self, ctx: &egui::Context) {
-        let Some(output) = self.output.clone() else {
-            return;
-        };
-        let inputs: Vec<_> = self
+        let output = self.output.clone();
+        let target = TARGETS[self.target];
+        let mut requests = Vec::new();
+        let mut indices = Vec::new();
+        for (index, row) in self
             .rows
             .iter_mut()
             .enumerate()
             .filter(|(_, row)| row.outcome.is_pending())
-            .map(|(index, row)| {
-                row.outcome = Outcome::Waiting;
-                (index, row.path.clone())
-            })
-            .collect();
-        let target = TARGETS[self.target];
+        {
+            row.outcome = Outcome::Waiting;
+            indices.push(index);
+            requests.push(row.request(target));
+        }
         let (tx, rx) = mpsc::sync_channel(128);
-        self.remaining = inputs.len();
+        self.remaining = indices.len();
         self.worker = Some(rx);
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            for (index, input) in inputs {
-                let outcome = match plan(&input, target, &output).and_then(|job| execute(&job)) {
-                    Ok(path) => Outcome::Saved(path),
-                    Err(error) => Outcome::Failed(format!("{error:#}")),
-                };
-                if tx.send((index, outcome)).is_err() {
-                    break;
+        std::thread::spawn(move || match batch::plan(requests, output.as_deref()) {
+            Ok(items) => {
+                for (index, plan) in indices.into_iter().zip(items) {
+                    let result = batch::execute_one(&plan);
+                    let outcome = if result["status"] == "converted" {
+                        Outcome::Saved(plan.job.expect("a converted job has an output").output)
+                    } else {
+                        Outcome::Failed(
+                            result["error"]
+                                .as_str()
+                                .unwrap_or("Conversion did not finish.")
+                                .to_owned(),
+                        )
+                    };
+                    if tx.send((index, outcome)).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
                 }
-                ctx.request_repaint();
+            }
+            Err(error) => {
+                let message = format!("{error:#}");
+                for index in indices {
+                    if tx.send((index, Outcome::Failed(message.clone()))).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
             }
         });
     }
@@ -316,7 +636,7 @@ impl Desktop {
         ui.style_mut().visuals = rail;
         ui.label(RichText::new("Output").size(23.).color(RAIL_TEXT).strong());
         ui.add_space(10.);
-        ui.label(RichText::new("Format").color(RAIL_MUTED).size(12.));
+        ui.label(RichText::new("Batch format").color(RAIL_MUTED).size(12.));
         let previous_target = self.target;
         ui.add_enabled_ui(self.worker.is_none(), |ui| {
             egui::ComboBox::from_id_salt("output-format")
@@ -350,7 +670,7 @@ impl Desktop {
                     .to_string_lossy()
             )
         } else {
-            "Choose folder…".into()
+            "Converted folder beside each input".into()
         };
         if ui
             .add_enabled_ui(
@@ -366,6 +686,17 @@ impl Desktop {
             .clicked()
         {
             self.choose_destination(ui.ctx());
+        }
+        if self.output.is_some()
+            && ui
+                .add_enabled(
+                    self.worker.is_none(),
+                    egui::Button::new("Restore default folder"),
+                )
+                .clicked()
+        {
+            self.output = None;
+            self.reset_outcomes();
         }
         if let Some(path) = &self.output {
             ui.add(
@@ -387,7 +718,7 @@ impl Desktop {
             (_, 1) => "Convert 1 file".into(),
             (_, n) => format!("Convert {n} files"),
         };
-        let ready = self.worker.is_none() && self.output.is_some() && pending > 0;
+        let ready = self.worker.is_none() && pending > 0;
         let action = egui::Button::new(RichText::new(title).strong().color(RAIL_TEXT))
             .fill(if ready {
                 BLUE
@@ -413,7 +744,8 @@ impl Desktop {
                 .color(RAIL_TEXT)
                 .strong(),
         );
-        if let Some(row) = self.selected.and_then(|index| self.rows.get(index)) {
+        if let Some(index) = self.selected {
+            let row = &self.rows[index];
             ui.label(
                 RichText::new(row.path.file_name().unwrap_or_default().to_string_lossy())
                     .color(RAIL_TEXT)
@@ -431,6 +763,11 @@ impl Desktop {
                             .color(RAIL_MUTED)
                             .size(12.),
                     );
+                    if ui.button("Open output folder").clicked() {
+                        if let Err(error) = open_folder(path.parent().unwrap_or(Path::new("."))) {
+                            self.intake_error = Some(format!("{error:#}"));
+                        }
+                    }
                 }
                 Outcome::Failed(error) => {
                     ui.label(
@@ -441,12 +778,110 @@ impl Desktop {
                 }
                 _ => {}
             }
+            self.file_controls(ui, index);
         } else {
             ui.label(
                 RichText::new("Select a file to see its status.")
                     .color(RAIL_MUTED)
                     .size(12.),
             );
+        }
+    }
+
+    fn file_controls(&mut self, ui: &mut egui::Ui, index: usize) {
+        let batch_target = TARGETS[self.target];
+        let row = &self.rows[index];
+        let mut request = row.request(batch_target);
+        let source = request
+            .source_format
+            .clone()
+            .unwrap_or_else(|| source_format(&row.path));
+        let was_override = row.rule.is_some();
+        let mut follow_batch = !was_override;
+        let mut changed = false;
+        ui.add_enabled_ui(self.worker.is_none(), |ui| {
+            ui.add_space(8.);
+            ui.label(
+                RichText::new("This file’s format")
+                    .color(RAIL_MUTED)
+                    .size(12.),
+            );
+            egui::ComboBox::from_id_salt("file-format")
+                .width(ui.available_width())
+                .selected_text(if follow_batch {
+                    "Use batch format".into()
+                } else {
+                    format_label(&request.target)
+                })
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(follow_batch, "Use batch format")
+                        .clicked()
+                    {
+                        follow_batch = true;
+                        request = self.rows[index].default_request(batch_target);
+                        changed = was_override;
+                    }
+                    for format in formats(&source) {
+                        if ui
+                            .selectable_label(
+                                !follow_batch && request.target == format,
+                                format_label(format),
+                            )
+                            .clicked()
+                        {
+                            follow_batch = false;
+                            if request.target != format {
+                                request.target = format.to_owned();
+                                request.options = Options::default();
+                                request.output = None;
+                            }
+                            changed = true;
+                        }
+                    }
+                });
+            let route_target = if request.target == "same" {
+                source.as_str()
+            } else {
+                request.target.as_str()
+            };
+            if let Some(engine) = route_for(&source, route_target) {
+                let fields = options::settings(&source, route_target, engine);
+                if !fields.is_empty() {
+                    egui::CollapsingHeader::new("Conversion settings")
+                        .default_open(self.review_expand)
+                        .show(ui, |ui| {
+                            let mut values = serde_json::to_value(&request.options)
+                                .expect("serializable conversion options");
+                            let mut edited = false;
+                            for field in fields {
+                                edited |= ui
+                                    .push_id(field.name, |ui| {
+                                        option_control(
+                                            ui,
+                                            route_target,
+                                            field,
+                                            &mut values[field.name],
+                                        )
+                                    })
+                                    .inner;
+                            }
+                            if edited && let Ok(values) = serde_json::from_value(values) {
+                                request.options = values;
+                                changed = true;
+                                follow_batch = false;
+                            }
+                        });
+                }
+            }
+        });
+        if changed {
+            let row = &mut self.rows[index];
+            if matches!(row.outcome, Outcome::Saved(_)) {
+                self.saved -= 1;
+            }
+            row.outcome = Outcome::Ready;
+            row.rule = (!follow_batch).then_some(request);
         }
     }
 
@@ -483,15 +918,38 @@ impl Desktop {
                 }
             });
         });
-        ui.label(
-            RichText::new(match self.rows.len() {
-                0 => "No files in this batch".into(),
-                1 => "1 file".into(),
-                n => format!("{n} files"),
-            })
-            .size(13.)
-            .color(MUTED),
-        );
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(match self.rows.len() {
+                    0 => "No files in this batch".into(),
+                    1 => "1 file".into(),
+                    n => format!("{n} files"),
+                })
+                .size(13.)
+                .color(MUTED),
+            );
+            if ui
+                .add_enabled(can_add, egui::Button::new("Add folder"))
+                .clicked()
+            {
+                self.pick(ui.ctx(), Picker::Folder);
+            }
+            if ui
+                .add_enabled(can_add, egui::Button::new("Open manifest"))
+                .clicked()
+            {
+                self.pick(ui.ctx(), Picker::Manifest);
+            }
+            if ui
+                .add_enabled(can_add, egui::Button::new("Paste"))
+                .clicked()
+            {
+                self.intake(ui.ctx(), clipboard);
+            }
+        });
+        if let Some(error) = &self.intake_error {
+            ui.label(RichText::new(error).color(Color32::from_rgb(124, 68, 16)));
+        }
         ui.add_space(9.);
 
         if self.rows.is_empty() {
@@ -562,7 +1020,7 @@ impl Desktop {
                             painter.rect_filled(rect.shrink2(vec2(0., 3.)), 6., SELECTED);
                         } else {
                             let hover = ui.ctx().animate_bool_with_time(
-                                ui.scope_id().with(&row.path),
+                                ui.scope_id().with(index),
                                 hit.hovered(),
                                 0.10,
                             );
@@ -611,7 +1069,12 @@ impl Desktop {
                         painter.text(
                             pos2(rect.right() - 202., rect.center().y),
                             Align2::LEFT_CENTER,
-                            row.format(),
+                            match row.target(TARGETS[self.target]) {
+                                "same" => row.format(),
+                                output => {
+                                    format!("{} → {}", row.format(), output.to_ascii_uppercase())
+                                }
+                            },
                             egui::FontId::monospace(11.),
                             MUTED,
                         );
@@ -648,13 +1111,108 @@ impl Desktop {
     }
 }
 
+fn format_label(format: &str) -> String {
+    if format == "same" {
+        "Keep original format".into()
+    } else {
+        format.to_ascii_uppercase()
+    }
+}
+
+fn option_control(
+    ui: &mut egui::Ui,
+    target: &str,
+    field: &crate::options::OptionSpec,
+    value: &mut serde_json::Value,
+) -> bool {
+    use serde_json::Value;
+    if field.kind == "toggle" {
+        let mut enabled = value.as_bool().unwrap_or(false);
+        let changed = ui.checkbox(&mut enabled, field.label).changed();
+        if changed {
+            *value = Value::Bool(enabled);
+        }
+        return changed;
+    }
+    let mut changed = false;
+    ui.label(RichText::new(field.label).size(12.).color(RAIL_MUTED));
+    static DEFAULTS: OnceLock<serde_json::Value> = OnceLock::new();
+    let defaults = DEFAULTS.get_or_init(|| {
+        serde_json::to_value(Options::default()).expect("serializable conversion defaults")
+    });
+    let default = &defaults[field.name];
+    let choices = options::choices(field, target);
+    if !choices.is_empty() {
+        egui::ComboBox::from_id_salt("setting")
+            .selected_text(value.as_str().unwrap_or("Automatic"))
+            .show_ui(ui, |ui| {
+                if default.is_null() && ui.selectable_label(value.is_null(), "Automatic").clicked()
+                {
+                    *value = Value::Null;
+                    changed = true;
+                }
+                for choice in choices {
+                    if ui
+                        .selectable_label(value.as_str() == Some(choice), choice)
+                        .clicked()
+                    {
+                        *value = choice.into();
+                        changed = true;
+                    }
+                }
+            });
+    } else if let Some((low, high)) = options::range(field, target) {
+        let mut number = value.as_f64().unwrap_or(low);
+        if value.is_null() {
+            changed = ui.small_button("Set a value").clicked();
+        } else {
+            changed = ui
+                .add(
+                    egui::DragValue::new(&mut number)
+                        .range(low..=high)
+                        .max_decimals(if field.kind == "integer" { 0 } else { 2 }),
+                )
+                .changed();
+        }
+        if changed {
+            *value = if field.kind == "integer" {
+                (number.round() as i64).into()
+            } else {
+                number.into()
+            };
+        }
+        if !value.is_null() && default.is_null() && ui.small_button("Automatic").clicked() {
+            *value = Value::Null;
+            changed = true;
+        }
+    } else {
+        let mut text = value.as_str().unwrap_or("").to_owned();
+        changed = ui
+            .add(
+                egui::TextEdit::singleline(&mut text)
+                    .hint_text("Automatic")
+                    .desired_width(ui.available_width()),
+            )
+            .changed();
+        if changed {
+            *value = if text.is_empty() {
+                default.clone()
+            } else {
+                text.into()
+            };
+        }
+    }
+    changed
+}
+
 impl eframe::App for Desktop {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.poll(ui.ctx());
-        let can_add = self.worker.is_none() && self.inputs_picker.is_none();
+        let can_add =
+            self.worker.is_none() && self.inputs_picker.is_none() && self.clipboard_draft.is_none();
         let dropping = can_add && ui.ctx().input(|input| !input.raw.hovered_files.is_empty());
         if can_add {
-            let paths = ui.ctx().input(|input| {
+            let paths: Vec<PathBuf> = ui.ctx().input(|input| {
                 input
                     .raw
                     .dropped_files
@@ -662,12 +1220,27 @@ impl eframe::App for Desktop {
                     .map(|file| file.path().to_owned())
                     .collect()
             });
-            self.add(paths);
-            if ui
-                .ctx()
-                .input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::O))
+            if !paths.is_empty() {
+                self.intake(ui.ctx(), move || {
+                    Ok(Intake::Files(batch::scan(&paths, true, "same")?))
+                });
+            }
+            if self.inputs_picker.is_none()
+                && ui
+                    .ctx()
+                    .input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::O))
             {
                 self.pick_files(ui.ctx());
+            }
+            if self.inputs_picker.is_none()
+                && !ui.ctx().text_edit_focused()
+                && ui.ctx().input(|input| {
+                    input.events.iter().any(|event| {
+                        matches!(event, egui::Event::Paste(_) | egui::Event::PasteImage(_))
+                    })
+                })
+            {
+                self.intake(ui.ctx(), clipboard);
             }
         }
         egui::Panel::top("app-bar")
@@ -695,6 +1268,7 @@ impl eframe::App for Desktop {
                     .inner_margin(Margin::symmetric(24, 25)),
             )
             .show(ui, |ui| self.workspace(ui, can_add, dropping));
+        self.clipboard_dialog(ui.ctx());
     }
 }
 
@@ -705,17 +1279,34 @@ pub fn capture(output: PathBuf, scenario: &str) -> Result<()> {
     let mut viewport = options.viewport.with_visible(false).with_active(false);
     if scenario == "compact" {
         viewport = viewport.with_inner_size([790., 550.]);
+    } else if scenario == "options" {
+        viewport = viewport.with_inner_size([1080., 820.]);
     }
     options.viewport = viewport;
     let mut app = Desktop::default();
     if scenario != "empty" {
-        app.add(vec![
-            "Harbor photograph.png".into(),
-            "Interview.wav".into(),
-            "Short film.mov".into(),
-        ]);
+        let fixtures = if scenario == "unicode" {
+            ["Čaj and notes 音.png", "Καλημέρα.wav", "春の記録.mov"]
+        } else {
+            ["Harbor photograph.png", "Interview.wav", "Short film.mov"]
+        };
+        app.add(fixtures.into_iter().map(PathBuf::from).collect());
         let destination = PathBuf::from("Exports").join("Harbor batch");
         app.output = Some(destination.clone());
+        if scenario == "options" {
+            app.output = None;
+            let mut request = Request::new(&app.rows[0].path, "webp");
+            request.options.lossless = true;
+            request.options.width = Some(1200);
+            app.rows[0].rule = Some(request);
+            app.review_expand = true;
+        }
+        if scenario == "paste" {
+            app.clipboard_draft = Some(PasteDraft::new(
+                "asset,count\nHarbor,12\nMeadow,6".to_owned(),
+            ));
+            app.clipboard_draft.as_mut().unwrap().format = "csv";
+        }
         if scenario == "results" {
             app.rows[0].outcome = Outcome::Saved(destination.join("Harbor photograph.png"));
             app.rows[1].outcome = Outcome::Saved(destination.join("Interview.wav"));
@@ -759,7 +1350,7 @@ impl eframe::App for Review {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.app.ui(ui, frame);
         self.frames = self.frames.saturating_add(1);
-        if self.frames == 4
+        if self.frames == 18
             && let Some(output) = self.output.take()
         {
             let ctx = ui.ctx().clone();

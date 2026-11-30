@@ -6,3 +6,6 @@ __pycache__/
 Converted/
 /target/
 /File Convert.lnk
+.env
+.env.*
+!.env.example

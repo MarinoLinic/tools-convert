@@ -4,13 +4,15 @@
 
 File Convert converts local files in mixed batches. Add files, choose a destination and output format, and inspect the outcome for each file. The Rust desktop and command line use the same conversion engine.
 
-## Rust desktop and command line
+## Desktop and command line
 
 ![A three-file queue with its output format and destination in the inspector](docs/screenshots/rust-queue.png)
 
 ![A completed batch with a failed file selected and a one-file retry available](docs/screenshots/rust-results.png)
 
-On Windows, open **File Convert** from the Desktop or Start menu, or open **File Convert.lnk** in the project folder. Each shortcut opens the installed app directly.
+![An image selected with its own output format and sizing settings](docs/screenshots/rust-options.png)
+
+On Windows, open **File Convert** from the Desktop or Start menu, or open **File Convert.lnk** in the project folder. Each shortcut opens the same installed app directly. Builds run during explicit setup and updates.
 
 For a new checkout or an update from source, install Rust with rustup and run desktop setup once:
 
@@ -18,23 +20,30 @@ For a new checkout or an update from source, install Rust with rustup and run de
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install-desktop.ps1
 ```
 
-From a developer terminal on any supported system, run `cargo run --locked --release` or use `cargo run --locked --release -- --help` for the JSON command-line entry points.
+On macOS or Linux, run `cargo run --locked --release` to open the app from source. The first command builds it. Launch the resulting `target/release/file-convert-desktop` directly on subsequent runs after building it with `cargo build --locked --release --bin file-convert-desktop`.
 
-For headless work, add `--no-default-features` before `--` to skip desktop dependencies.
+For headless work, select the CLI and skip desktop dependencies with `cargo build --locked --release --no-default-features --bin file-convert`.
 
 ```text
-cargo run --locked --release -- formats --from mp4
-cargo run --locked --release -- plan sample.mov --to mp4 --output-dir exports
-cargo run --locked --release -- convert sample.mov --to mp4 --output-dir exports
+cargo run --locked --release --no-default-features --bin file-convert -- formats --from mp4
+cargo run --locked --release --no-default-features --bin file-convert -- plan sample.mov --to mp4 --output-dir exports
+cargo run --locked --release --no-default-features --bin file-convert -- convert sample.mov --to mp4 --output-dir exports
 ```
 
-The Rust implementation supports exact copies and the listed image, audio, and video routes. FFmpeg must be available on PATH for encoding. Copies keep the original extension and bytes. The Rust command refuses output collisions and publishes only completed files. The queue paints before probing any conversion engines, virtualizes rows, and dispatches conversions off the UI thread. Select a row to see its details without changing the queue's position. A retry processes the remaining files. Changing the format or destination prepares a new batch.
+The queue virtualizes rows and dispatches folder scans, manifest reads, conversion planning, and conversion off the UI thread. Select a row to inspect its format, settings, and result without moving the queue. The desktop uses platform font fallback for file names and clipboard previews. Add individual files or scan a folder recursively. **Open manifest** loads a version 1 mixed batch. **Paste** accepts files, images, or text, and the text dialog lets you pick the input format. A retry processes the remaining files. Change the format or destination to prepare another batch.
 
-## Additional conversion formats
+## Conversion engines
 
-The Windows compatibility CLI covers advanced document, PDF, spreadsheet, mixed manifest, and media options while those routes are being ported to Rust.
+The Rust CLI and desktop use the same planner and converter. Basic copies, structured data, workbooks, text outputs, and common raster images work with the installed app alone. Some formats use local specialist engines.
 
-On 64-bit Windows, install Python 3.12 and run **Setup.cmd** for these CLI routes. It installs the pinned tools, including Pandoc, into the ignored .venv directory. FFmpeg and FFprobe on PATH provide audio and video conversions.
+| Engine | Used by | Configure |
+| --- | --- | --- |
+| FFmpeg and FFprobe | Video, audio, and AVIF | Install on PATH or set `FILE_CONVERT_FFMPEG` and `FILE_CONVERT_FFPROBE` to the binaries. |
+| Pandoc | Editable documents and ebooks | Install on PATH or set `FILE_CONVERT_PANDOC` to the binary. |
+| PDFium | PDF page selection, rasterization, and text extraction | Install a trusted native library and point `FILE_CONVERT_PDFIUM` to it. |
+| libheif with HEVC support | HEIC reading and writing | Install it with the appropriate decoder and encoder, or set `FILE_CONVERT_HEIF` to the native library. |
+
+On Windows, setup can also use previously installed native engines or accept `-PandocExe`, `-PdfiumDll`, and `-HeifDirectory` for user-supplied engines. Their licenses remain separate from File Convert. Run `file-convert doctor --print-json` to check local availability.
 
 ## Command line
 
@@ -54,9 +63,11 @@ $convert = '.\bin\file-convert.cmd'
 & $convert convert 'C:/Inputs/Photos' --recursive --to jpg --output-dir 'C:/Exports'
 ```
 
+`bin/file-convert.cmd` calls the installed Rust console binary. On macOS and Linux, run the built `file-convert` executable or use `cargo run --locked --release --no-default-features --bin file-convert --` with the following arguments.
+
 `formats` resolves aliases such as `.jpeg` and `.yml`. Automatic names use the canonical extension. Use `-o` to specify a single exact name with a compatible extension. `plan` checks routes, engine availability and output paths without creating files or folders. Decoding happens during conversion. Folder scans skip generated `Converted` and staging folders while recursing. `--to same` includes every file in the scan, and an explicit unknown target extension includes files with that extension. When working with a custom output directory, put it outside the recursive input tree.
 
-When a source format is specified, `formats --from EXT --print-json` lists the available flags and choices for each route under `options`. Codec choices follow container compatibility and installed FFmpeg encoders.
+When a source format is specified, `formats --from EXT --print-json` lists the available flags and choices for each route under `options`. Codec choices follow container compatibility. Encoder availability depends on the installed FFmpeg build.
 
 | Output | Representative settings |
 | --- | --- |
@@ -102,24 +113,26 @@ The default worker count is two. Set `--jobs 1` through `--jobs 8` to vary paral
 
 | Input family | Representative routes | Details |
 | --- | --- | --- |
-| Images | PNG, JPEG, WebP, AVIF, HEIC, TIFF, BMP, GIF and ICO to common raster formats or PDF. SVG to raster or PDF. | Select one page or frame. EXIF orientation is applied. JPEG, BMP and image PDF flatten transparency. SVG uses embedded artwork and rasterizes up to 2,048 pixels on the longest side. |
+| Images | PNG, JPEG, WebP, AVIF, HEIC, TIFF, BMP, GIF and ICO to common raster formats or PDF. SVG to raster or PDF. | Select one page or frame. EXIF orientation is applied. JPEG, BMP and image PDF flatten transparency. The current AVIF path may lose transparency and color profiles. SVG uses embedded artwork and rasterizes up to 2,048 pixels on the longest side. |
 | Media | MP4, MOV, MKV, WebM, AVI, MPEG, WMV, MPEG transport stream, FLV, 3GP, and animated GIF. Audio outputs include MP3, WAV, FLAC, M4A, AAC, OGG, OPUS, AIFF, and WMA. | Uses the first applicable video and audio streams. Video can be re-encoded, and subtitles, extra tracks and chapters are omitted. GIF has no audio. |
 | Documents | DOCX, ODT, RTF, Markdown, HTML, EPUB, TXT and notebook input to supported document targets. | Pandoc converts structure. Review styles, pagination and embedded media. Document-to-PDF exports selectable text with fresh pagination. Legacy binary DOC and DRM-protected ebooks are outside the current format graph. |
 | PDF | PDF to PDF, TXT, PNG, JPEG, WebP, or TIFF. | PDF output can keep the original bytes, select pages, or rewrite the PDF version. Selecting pages creates a new document and may omit document-level features such as bookmarks. TXT extracts selectable text, and image export rasterizes the selected page. Scanned text needs OCR. |
 | Data | CSV, TSV, JSON, JSON Lines, YAML, XLSX and ODS. XLS and XLSB are accepted as workbook input. | Table conversion requires named columns or consistent, scalar object records. Workbook exports take values from one sheet. Choose a sheet for multisheet files. XLSX exports type leading-equals strings as literal text. |
 | Source | Common extensions such as Python, JS, TS, CSS, PowerShell, SQL, C, Rust and TOML to TXT, HTML or PDF. | Displays literal source with UTF-8 by default. No language translation or code execution. |
 
-Find the exact live list with `file-convert formats --print-json`. The CLI uses `FILE_CONVERT_FFMPEG`, `FILE_CONVERT_FFPROBE` and `FILE_CONVERT_PANDOC` when set. Pandoc runs with its reader/writer sandbox and no external filters. Referenced external media can be omitted. XLSX reads values cached in the source by the spreadsheet application. Table exports do not carry formulas, styles, or worksheets beyond the one selected. The source file remains available for those details.
+Find the exact live list with `file-convert formats --print-json`. Pandoc runs with its reader/writer sandbox and no external filters. Referenced external media can be omitted. XLSX reads values cached in the source by the spreadsheet application. Table exports do not carry formulas, styles, or worksheets beyond the one selected. The source file remains available for those details.
 
-Engine references include [FFmpeg](https://ffmpeg.org/ffmpeg.html), [Pandoc](https://pandoc.org/MANUAL.html), [Pillow](https://pillow.readthedocs.io/), and [PDFium bindings](https://pypdfium2.readthedocs.io/).
+Engine references include [FFmpeg](https://ffmpeg.org/ffmpeg.html), [Pandoc](https://pandoc.org/MANUAL.html), [PDFium](https://pdfium.googlesource.com/pdfium/), and [libheif](https://github.com/strukturag/libheif).
 
 ## Maintenance
 
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```text
+cargo fmt --all -- --check
+cargo check --locked --all-targets
+cargo test --locked --no-default-features
 ```
 
-The Rust desktop uses the same planner and executor as the Rust CLI. The broader Windows CLI routes live in file_convert/. See [AGENTS.md](AGENTS.md) for verification and skill synchronization.
+See [AGENTS.md](AGENTS.md) for verification, screenshot capture and public-source hygiene.
 
 ## License
 

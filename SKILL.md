@@ -1,11 +1,11 @@
 ---
 name: file-convert
-description: Convert local files and mixed batches on Windows. Use for image, video, audio, document, ebook, PDF, spreadsheet, structured-data, or source-text format conversions, including directory batches and clipboard or stdin content.
+description: Convert local files and mixed batches. Use for image, video, audio, document, ebook, PDF, spreadsheet, structured-data, or source-text format conversions, including directory batches and clipboard or stdin content.
 ---
 
 # File Convert
 
-From the project checkout, resolve the installed CLI before running it. `$convert = (Resolve-Path '.\bin\file-convert.cmd').Path`
+On Windows, call the Rust CLI from the project checkout. `$convert = (Resolve-Path '.\bin\file-convert.cmd').Path`
 
 ```powershell
 & $convert formats --from mp4 --search mp4 --print-json
@@ -21,4 +21,4 @@ Use `formats --from EXT --print-json` to check the route and its `options` (type
 
 Use `--to same` to preserve each input extension, including extensionless and unknown files. Copies are byte-for-byte where a writer is unavailable or copying is the safe default. Use `--copy` to force an exact copy of any same-format source. For mixed targets, or several pages or worksheets of one input, use a version 1 JSON manifest. Relative paths are relative to the manifest. Use underscore names for options such as `audio_codec` in the manifest. Read the repository `README.md` for keys and engine limits. Worksheet exports are value-only, PDF-to-image selects a page, image output selects a frame, and document-to-PDF uses text with fresh pagination. PDF-to-text requires selectable text. Never relabel an unsupported format as a conversion.
 
-Keep user-requested exports in their requested destination and disposable checks under an ignored local review directory. Use `doctor --print-json` for missing engines. Use Video Tools for timelines, edits, trimming, captions, and compositing. On Windows, open **File Convert** from Desktop or Start, or use the project's **File Convert.lnk**. The shortcut opens the GUI directly. Run install-desktop.ps1 only for initial Windows setup or an update from source. On other supported systems, use cargo run --locked --release from the checkout. The desktop accepts file drops and shows output settings and selected-file results in a fixed inspector. Documents, PDF, spreadsheets, and mixed manifests use the Windows CLI above.
+Keep user-requested exports in their requested destination and disposable checks under an ignored local review directory. Use `doctor --print-json` for missing engines. Use Video Tools for timelines, edits, trimming, captions, and compositing. On Windows, open **File Convert** from Desktop or Start, or use the project's **File Convert.lnk**. The shortcut opens the GUI directly. Run install-desktop.ps1 only for initial Windows setup or an update from source. On other supported systems, use cargo run --locked --release from the checkout. The desktop accepts file drops and shows output settings and selected-file results in a fixed inspector. Use the file-specific settings in the desktop inspector or the same conversion routes through the CLI. Run doctor --print-json to check native engines. On macOS and Linux, use the built Rust binary or prefix the CLI examples with cargo run --locked --release --no-default-features --bin file-convert --.

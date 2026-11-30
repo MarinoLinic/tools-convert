@@ -1,3 +1,6 @@
+#[cfg(feature = "desktop")]
+pub mod desktop;
+
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use std::{

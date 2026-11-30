@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'Cargo.*'
+      - 'install-desktop.ps1'
       - 'build.rs'
       - 'icon.ico'
       - 'Open File Convert.cmd'
@@ -12,6 +13,7 @@ on:
   pull_request:
     paths:
       - 'Cargo.*'
+      - 'install-desktop.ps1'
       - 'build.rs'
       - 'icon.ico'
       - 'Open File Convert.cmd'

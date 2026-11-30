@@ -10,7 +10,15 @@ File Convert converts local files in mixed batches. Add files, choose a destinat
 
 ![A completed batch with a failed file selected and a one-file retry available](docs/screenshots/rust-results.png)
 
-On Windows, double-click **Open File Convert.cmd** for the new blue interface. On any supported system, run `cargo run --locked --release` from this checkout. Cargo builds on the first run and reuses the build on later runs. The Windows source launcher keeps the build cache outside the checkout. Use `cargo run --locked --release -- --help` for the JSON command-line entry points.
+On Windows, open **File Convert** from the Desktop or Start menu, or open **File Convert.lnk** in the project folder. Each shortcut opens the installed app directly.
+
+For a new checkout or an update from source, install Rust with rustup and run desktop setup once:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-desktop.ps1
+```
+
+From a developer terminal on any supported system, run `cargo run --locked --release` or use `cargo run --locked --release -- --help` for the JSON command-line entry points.
 
 For headless work, add `--no-default-features` before `--` to skip desktop dependencies.
 

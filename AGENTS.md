@@ -1,6 +1,6 @@
 # File Convert maintenance
 
-The native File Convert interface is implemented in Rust in src/. Open File Convert.cmd starts it from source on Windows. Run cargo run --locked --release from the repository on any supported platform. Cargo keeps local build outputs out of Git. The Windows launcher defaults to a build cache under the local application data folder and honors CARGO_TARGET_DIR when set.
+The native File Convert interface is implemented in Rust in src/. Windows shortcuts target the installed file-convert-desktop executable. Run install-desktop.ps1 explicitly to build and refresh the installation. The desktop executable uses the Windows GUI subsystem and the command-line binary keeps console and JSON output. Never run Cargo, Python setup, or a shell wrapper from a daily app shortcut.
 
 The Rust desktop keeps a stable output inspector alongside the virtualized queue. The review command accepts queue, empty, results, or compact and captures the native renderer with fictional inputs. Keep icon.svg, icon.ico, and src/app-icon.png consistent. Verify the native icon and the Windows executable resource after branding changes. Refresh the queue and results screenshots after material interface changes.
 

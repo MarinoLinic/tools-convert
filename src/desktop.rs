@@ -1,8 +1,11 @@
-use super::*;
+use crate::{TARGETS, execute, plan};
+use anyhow::Result;
+use eframe::egui;
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke,
     StrokeKind, pos2, vec2,
 };
+use std::{path::PathBuf, sync::mpsc};
 
 const PAPER: Color32 = Color32::from_rgb(242, 244, 248);
 const CARD: Color32 = Color32::from_rgb(253, 253, 254);
@@ -22,7 +25,7 @@ fn icon() -> egui::IconData {
         .expect("embedded File Convert icon")
 }
 
-pub fn options() -> eframe::NativeOptions {
+fn options() -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1080., 686.])
@@ -33,7 +36,7 @@ pub fn options() -> eframe::NativeOptions {
     }
 }
 
-pub fn configure(ctx: &egui::Context) {
+fn configure(ctx: &egui::Context) {
     let mut style = (*ctx.global_style()).clone();
     style.spacing.item_spacing = vec2(9., 9.);
     style.spacing.button_padding = vec2(13., 7.);
@@ -53,8 +56,20 @@ pub fn configure(ctx: &egui::Context) {
     ctx.set_global_style(style);
 }
 
+pub fn open() -> Result<()> {
+    eframe::run_native(
+        "File Convert",
+        options(),
+        Box::new(|cc| {
+            configure(&cc.egui_ctx);
+            Ok(Box::new(Desktop::default()))
+        }),
+    )
+    .map_err(|error| anyhow::anyhow!(error.to_string()))
+}
+
 #[derive(Default)]
-pub struct Desktop {
+struct Desktop {
     rows: Vec<Row>,
     selected: Option<usize>,
     output: Option<PathBuf>,

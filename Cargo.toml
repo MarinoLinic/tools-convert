@@ -1,5 +1,6 @@
 [package]
 name = "file-convert"
+default-run = "file-convert"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
@@ -23,3 +24,8 @@ winresource = "0.1"
 
 [profile.dev]
 debug = 0
+
+[[bin]]
+name = "file-convert-desktop"
+path = "src/bin/desktop.rs"
+required-features = ["desktop"]

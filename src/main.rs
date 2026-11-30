@@ -1,15 +1,9 @@
 use anyhow::{Context, Result, bail};
 #[cfg(feature = "desktop")]
-use eframe::egui;
-#[cfg(feature = "desktop")]
-use file_convert::TARGETS;
+use file_convert::desktop;
 use file_convert::{execute, formats, plan};
 use serde_json::json;
 use std::path::PathBuf;
-#[cfg(feature = "desktop")]
-use std::sync::mpsc;
-#[cfg(feature = "desktop")]
-mod desktop;
 
 fn main() -> std::process::ExitCode {
     match run() {
@@ -28,15 +22,7 @@ fn run() -> Result<u8> {
         bail!("Use --help for headless commands or rebuild with the default desktop feature");
         #[cfg(feature = "desktop")]
         {
-            eframe::run_native(
-                "File Convert",
-                desktop::options(),
-                Box::new(|cc| {
-                    desktop::configure(&cc.egui_ctx);
-                    Ok(Box::new(desktop::Desktop::default()))
-                }),
-            )
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            desktop::open()?;
             return Ok(0);
         }
     };

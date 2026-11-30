@@ -307,8 +307,12 @@ pub fn describe_formats(source: Option<&str>, query: &str) -> Vec<Value> {
     }
     targets.into_iter().filter_map(|target| {
         let format = registry::info(target);
-        let preferred = format.map_or_else(|| format!(".{target} file"), |fmt| fmt.name.to_string());
-        let category = format.map_or("Other", |fmt| fmt.category);
+        let preferred = format.map_or_else(|| match target {
+            "ts-code" => "TypeScript source".into(),
+            extension if registry::is_code(extension) => format!("{} source", extension.to_ascii_uppercase()),
+            _ => format!(".{target} file"),
+        }, |fmt| fmt.name.to_string());
+        let category = format.map_or_else(|| if registry::is_code(target) { "Source code" } else { "Other" }, |fmt| fmt.category);
         let aliases = format.map_or(&[][..], |fmt| fmt.aliases);
         if !query.is_empty() && !(preferred.to_ascii_lowercase().contains(&query) || target.contains(&query)
             || category.to_ascii_lowercase().contains(&query) || aliases.iter().any(|alias| alias.contains(&query))) {
@@ -344,9 +348,8 @@ pub fn describe_formats(source: Option<&str>, query: &str) -> Vec<Value> {
             result["options"] = fields.into();
             if let Some(warning) = warning { result["warning"] = warning.into(); }
         } else {
-            let from: Vec<_> = registry::all_formats().filter_map(|format| {
-                let engine = registry::route(format.ext, target)?;
-                unavailable(engine, format.ext, target).is_none().then_some(format.ext)
+            let from: Vec<_> = registry::source_formats().filter(|source| {
+                registry::route(source, target).is_some_and(|engine| unavailable(engine, source, target).is_none())
             }).collect();
             result["available"] = (!from.is_empty()).into();
             result["available_from"] = json!(from);

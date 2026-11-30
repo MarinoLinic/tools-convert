@@ -77,6 +77,12 @@ pub(crate) fn all_formats() -> impl Iterator<Item = &'static Format> {
     [IMAGES, VIDEO, AUDIO, DOCS, DATA].into_iter().flatten()
 }
 
+pub(crate) fn source_formats() -> impl Iterator<Item = &'static str> {
+    all_formats()
+        .map(|format| format.ext)
+        .chain(CODE_EXTENSIONS.split_ascii_whitespace())
+}
+
 pub(crate) fn info(extension: &str) -> Option<&'static Format> {
     all_formats().find(|item| item.ext == extension)
 }
@@ -131,7 +137,7 @@ pub(crate) fn known(extension: &str) -> bool {
     info(extension).is_some() || is_code(extension)
 }
 
-fn is_code(extension: &str) -> bool {
+pub(crate) fn is_code(extension: &str) -> bool {
     CODE_EXTENSIONS
         .split_ascii_whitespace()
         .any(|item| item == extension)

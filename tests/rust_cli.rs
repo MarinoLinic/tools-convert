@@ -9,8 +9,8 @@ use tempfile::TempDir;
 fn cli(root: &Path, args: &[&str]) -> (Output, Value) {
     let run = Command::new(env!("CARGO_BIN_EXE_file-convert"))
         .current_dir(root)
-        .args(args)
         .arg("--print-json")
+        .args(args)
         .output()
         .unwrap();
     let report: Value = serde_json::from_slice(&run.stdout).unwrap_or_else(|error| {
@@ -429,4 +429,56 @@ fn same_format_gif_retains_animation() {
     ))
     .unwrap();
     assert!(out.into_frames().collect_frames().unwrap().len() > 1);
+}
+
+#[test]
+fn cli_discovers_source_text_formats() {
+    let root = TempDir::new().unwrap();
+    let (_, report) = cli(root.path(), &["formats", "--search=plain text"]);
+    let text = &report["formats"][0];
+    assert_eq!(text["extension"], "txt");
+    let sources = text["available_from"].as_array().unwrap();
+    assert!(sources.iter().any(|source| source == "rs"));
+    assert!(sources.iter().any(|source| source == "ts-code"));
+    let (_, report) = cli(
+        root.path(),
+        &["formats", "--from=ts-code", "--search=typescript"],
+    );
+    assert_eq!(report["formats"][0]["category"], "Source code");
+    assert_eq!(report["formats"][0]["name"], "TypeScript source");
+}
+
+#[test]
+fn long_values_accept_equals_without_changing_toggles_or_paths() {
+    let root = TempDir::new().unwrap();
+    text_file(root.path(), "source.txt", "safe text");
+    let (_, report) = cli(
+        root.path(),
+        &[
+            "plan",
+            "source.txt",
+            "--to=html",
+            "--output=Čaj note.html",
+            "--title=Title = example",
+        ],
+    );
+    assert_eq!(report["results"][0]["status"], "ready");
+    assert!(
+        report["results"][0]["output"]
+            .as_str()
+            .unwrap()
+            .ends_with("Čaj note.html")
+    );
+    assert!(!root.path().join("Čaj note.html").exists());
+    let (run, _) = cli(
+        root.path(),
+        &["plan", "source.txt", "--to=same", "--copy=true"],
+    );
+    assert_eq!(run.status.code(), Some(2));
+    text_file(root.path(), "--to=archive.txt", "positional path");
+    let (_, report) = cli(
+        root.path(),
+        &["plan", "--to=same", "--", "--to=archive.txt"],
+    );
+    assert_eq!(report["results"][0]["status"], "ready");
 }

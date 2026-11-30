@@ -1,7 +1,12 @@
 use anyhow::{Context, Result, bail, ensure};
 use file_convert::{OPTIONS, Options, Request, batch, normalize};
 use serde_json::{Map, Value, json};
-use std::{ffi::OsString, io, path::PathBuf, process::ExitCode};
+use std::{
+    ffi::{OsStr, OsString},
+    io,
+    path::PathBuf,
+    process::ExitCode,
+};
 
 const USAGE: &str = "\
 File Convert
@@ -32,12 +37,32 @@ struct Arguments {
     options: Map<String, Value>,
 }
 
-fn option_value(arguments: &[OsString], index: &mut usize) -> Result<OsString> {
+fn option_value(
+    arguments: &[OsString],
+    index: &mut usize,
+    inline: Option<&OsStr>,
+) -> Result<OsString> {
+    if let Some(inline) = inline {
+        return Ok(inline.to_owned());
+    }
     *index += 1;
     arguments
         .get(*index)
         .cloned()
         .context("Missing option value")
+}
+
+fn split_long_option(argument: &OsStr) -> (&OsStr, Option<&OsStr>) {
+    let bytes = argument.as_encoded_bytes();
+    if bytes.starts_with(b"--")
+        && let Some(separator) = bytes.iter().position(|byte| *byte == b'=')
+        && let Ok(name) = std::str::from_utf8(&bytes[..separator])
+    {
+        // The tail comes from this OsStr and starts immediately after ASCII '='.
+        let value = unsafe { OsStr::from_encoded_bytes_unchecked(&bytes[separator + 1..]) };
+        return (OsStr::new(name), Some(value));
+    }
+    (argument, None)
 }
 
 fn as_text(value: OsString) -> Result<String> {
@@ -49,7 +74,22 @@ fn as_text(value: OsString) -> Result<String> {
 fn parse(arguments: &[OsString], operation: &str) -> Result<Arguments> {
     let mut result = Arguments::default();
     let mut index = 0;
-    while let Some(flag) = arguments.get(index) {
+    while let Some(argument) = arguments.get(index) {
+        let (flag, inline) = split_long_option(argument);
+        ensure!(operation != "doctor", "doctor accepts only --print-json.");
+        if operation == "formats" {
+            ensure!(
+                matches!(flag.to_str(), Some("--from" | "--search")),
+                "formats accepts only --from EXT, --search TEXT and --print-json."
+            );
+        }
+        if inline.is_some() {
+            ensure!(
+                !matches!(flag.to_str(), Some("--" | "--stdin" | "--recursive")),
+                "{} does not take a value.",
+                flag.to_string_lossy()
+            );
+        }
         match flag.to_str() {
             Some("--") => {
                 result
@@ -57,26 +97,32 @@ fn parse(arguments: &[OsString], operation: &str) -> Result<Arguments> {
                     .extend(arguments[index + 1..].iter().map(PathBuf::from));
                 break;
             }
-            Some("--from") => result.source = Some(as_text(option_value(arguments, &mut index)?)?),
-            Some("--to") => result.target = Some(as_text(option_value(arguments, &mut index)?)?),
-            Some("--search") => result.search = as_text(option_value(arguments, &mut index)?)?,
+            Some("--from") => {
+                result.source = Some(as_text(option_value(arguments, &mut index, inline)?)?)
+            }
+            Some("--to") => {
+                result.target = Some(as_text(option_value(arguments, &mut index, inline)?)?)
+            }
+            Some("--search") => {
+                result.search = as_text(option_value(arguments, &mut index, inline)?)?
+            }
             Some("--output-dir") => {
-                result.directory = Some(option_value(arguments, &mut index)?.into())
+                result.directory = Some(option_value(arguments, &mut index, inline)?.into())
             }
             Some("-o" | "--output") => {
-                result.output = Some(option_value(arguments, &mut index)?.into())
+                result.output = Some(option_value(arguments, &mut index, inline)?.into())
             }
             Some("--manifest") => {
-                result.manifest = Some(option_value(arguments, &mut index)?.into())
+                result.manifest = Some(option_value(arguments, &mut index, inline)?.into())
             }
             Some("--name") => {
-                result.inline_name = Some(as_text(option_value(arguments, &mut index)?)?)
+                result.inline_name = Some(as_text(option_value(arguments, &mut index, inline)?)?)
             }
             Some("--stdin") => result.inline = true,
             Some("--recursive") => result.recursive = true,
             Some("--jobs") => {
                 result.jobs = Some(
-                    as_text(option_value(arguments, &mut index)?)?
+                    as_text(option_value(arguments, &mut index, inline)?)?
                         .parse()
                         .context("Invalid job count")?,
                 )
@@ -88,10 +134,11 @@ fn parse(arguments: &[OsString], operation: &str) -> Result<Arguments> {
                     .find(|setting| setting.name == key)
                     .with_context(|| format!("Unknown option {flag}."))?;
                 let value = if setting.kind == "toggle" {
+                    ensure!(inline.is_none(), "{flag} does not take a value.");
                     Value::Bool(true)
                 } else {
                     let text = as_text(
-                        option_value(arguments, &mut index)
+                        option_value(arguments, &mut index, inline)
                             .with_context(|| format!("{flag} requires a value"))?,
                     )?;
                     match setting.kind {
@@ -115,23 +162,7 @@ fn parse(arguments: &[OsString], operation: &str) -> Result<Arguments> {
         }
         index += 1;
     }
-    if matches!(operation, "doctor" | "formats") {
-        let valid = match operation {
-            "doctor" => arguments.is_empty(),
-            _ => {
-                let mut values = arguments.iter();
-                while let Some(flag) = values.next() {
-                    ensure!(
-                        matches!(flag.to_str(), Some("--from" | "--search"))
-                            && values.next().is_some(),
-                        "formats accepts only --from EXT, --search TEXT and --print-json."
-                    );
-                }
-                true
-            }
-        };
-        ensure!(valid, "doctor accepts only --print-json.");
-    } else {
+    if operation != "formats" {
         ensure!(result.search.is_empty(), "--search belongs to formats.");
     }
     Ok(result)

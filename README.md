@@ -2,13 +2,13 @@
 
 <img src="icon.svg" width="56" alt="File Convert icon">
 
-File Convert converts local files in mixed batches. Add files or a folder, paste content, then assign an output format to each file or selection. The Windows app and the command line use the same planner and conversion engines.
-
-![A mixed batch ready to convert, with original file sizes and the format picker](docs/screenshots/batch-ready.png)
-
-![A completed mixed batch with its selected result open in Details](docs/screenshots/batch-completed.png)
+File Convert converts local files in mixed batches. Add files, choose a destination and output format, and inspect the outcome for each file. The Rust desktop and command line use the same conversion engine.
 
 ## Rust desktop and command line
+
+![A three-file queue with its output format and destination in the inspector](docs/screenshots/rust-queue.png)
+
+![A completed batch with a failed file selected and a one-file retry available](docs/screenshots/rust-results.png)
 
 Run `cargo run --locked --release` from this checkout. This opens the native Rust conversion queue on the host. Use `cargo run --locked --release -- --help` for the JSON command-line entry points. Once built, the binary can be opened directly.
 
@@ -20,7 +20,7 @@ cargo run --locked --release -- plan sample.mov --to mp4 --output-dir exports
 cargo run --locked --release -- convert sample.mov --to mp4 --output-dir exports
 ```
 
-The Rust implementation supports exact copies and the listed image, audio, and video routes. FFmpeg must be available on PATH for encoding. Copies keep the original extension and bytes. The Rust command refuses output collisions and publishes only completed files. The queue paints before probing any conversion engines, virtualizes rows, and dispatches conversions off the UI thread.
+The Rust implementation supports exact copies and the listed image, audio, and video routes. FFmpeg must be available on PATH for encoding. Copies keep the original extension and bytes. The Rust command refuses output collisions and publishes only completed files. The queue paints before probing any conversion engines, virtualizes rows, and dispatches conversions off the UI thread. Select a row to see its details without changing the queue's position. A retry processes the remaining files. Changing the format or destination prepares a new batch.
 
 The legacy Windows launcher below covers document, PDF, spreadsheet, mixed-manifest, and configuration features while these are being ported. The Rust preview uses separate Cargo entry points and does not change the installed app.
 
@@ -36,6 +36,10 @@ Use 64-bit Windows with Python 3.12 and the Python launcher (`py -3.12`). FFmpeg
 Use `Setup.cmd --cli-only` for a command-line-only checkout. Close the app before rebuilding with `Build App.cmd`. Keep `_internal` next to the generated executable. Setup writes to the repository's local runtime directories. The application itself converts files locally. Outputs written to a synced folder follow that folder's sync settings.
 
 ### Windows app
+
+![A mixed batch ready to convert, with original file sizes and the format picker](docs/screenshots/batch-ready.png)
+
+![A completed mixed batch with its selected result open in Details](docs/screenshots/batch-completed.png)
 
 1. Drop files in the queue, choose **Browse files**, or use **Paste** for Explorer files, absolute paths, an image, or text. Choose the source type when pasting text.
 2. Select one or more files and pick an output extension. The default list shows compatible formats. Search or choose a category to reveal unavailable choices. Select one to see the reason below the list.

@@ -45,9 +45,12 @@ fn run() -> Result<u8> {
     let answer = match command.to_str() {
         #[cfg(feature = "desktop")]
         Some("--render-review") => {
-            desktop::capture(PathBuf::from(
-                rest.first().context("Choose a new PNG destination")?,
-            ))?;
+            desktop::capture(
+                PathBuf::from(rest.first().context("Choose a new PNG destination")?),
+                rest.get(1)
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("queue"),
+            )?;
             return Ok(0);
         }
         Some("--help" | "help") => {

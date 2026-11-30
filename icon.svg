@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="File Convert">
-  <rect x="1" y="1" width="62" height="62" rx="15" fill="#285340" stroke="#629378" stroke-width="2"/>
-  <polygon points="13,11 29,11 37,19 37,24 30,24 30,22 26,18 20,18 20,46 28,46 28,53 13,53" fill="#f7f4e8"/>
-  <polygon points="34,28 43,28 43,22 55,35 43,48 43,42 34,42 34,39 24,39 24,32 34,32" fill="#f0cc73"/>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="#365ae7" stroke="#2545c5" stroke-width="2"/>
+  <polygon points="13,11 29,11 37,19 37,24 30,24 30,22 26,18 20,18 20,46 28,46 28,53 13,53" fill="#ffffff"/>
+  <polygon points="34,28 43,28 43,22 55,35 43,48 43,42 34,42 34,39 24,39 24,32 34,32" fill="#ffe4a0"/>
 </svg>

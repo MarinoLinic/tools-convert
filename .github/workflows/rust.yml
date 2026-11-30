@@ -4,11 +4,17 @@ on:
   push:
     paths:
       - 'Cargo.*'
+      - 'build.rs'
+      - 'icon.ico'
+      - 'Open File Convert.cmd'
       - 'src/**'
       - '.github/workflows/rust.yml'
   pull_request:
     paths:
       - 'Cargo.*'
+      - 'build.rs'
+      - 'icon.ico'
+      - 'Open File Convert.cmd'
       - 'src/**'
       - '.github/workflows/rust.yml'
 

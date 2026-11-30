@@ -30,8 +30,6 @@ def parser():
     formats = commands.add_parser("formats", help="Find supported output formats.")
     formats.add_argument("--from", dest="source_type", metavar="EXT")
     formats.add_argument("--search", default="", metavar="TEXT")
-    gui = commands.add_parser("gui", help="Open the Windows interface.")
-    gui.add_argument("paths", nargs="*")
     for name, help_text in [("plan", "Check compatibility and preview outputs without writing."),
                             ("convert", "Run a batch and report each result.")]:
         cmd = commands.add_parser(name, help=help_text)
@@ -183,9 +181,6 @@ def main(argv=None):
             result["engines"] = engines.describe()
         elif args.command == "formats":
             result["formats"] = list_formats(engines, args.source_type, args.search)
-        elif args.command == "gui":
-            from .gui import open_app
-            return open_app(args.paths)
         else:
             items = list(plan(requests_for(args), engines, args.output_dir))
             reports = (execute(items, engines, jobs=args.jobs) if args.command == "convert"

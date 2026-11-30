@@ -316,4 +316,4 @@ class Engines:
                 "python_packages": {
                     name: find_spec(name) is not None for name in
                     ("PIL", "pillow_heif", "pypdfium2", "reportlab", "openpyxl",
-                     "python_calamine", "yaml", "odf", "resvg_py", "tkinterdnd2")}}
+                     "python_calamine", "yaml", "odf", "resvg_py")}}

@@ -7,8 +7,6 @@ if not exist "%ROOT%.venv\Scripts\python.exe" (
 )
 "%ROOT%.venv\Scripts\python.exe" -m pip install --only-binary=:all: --no-binary=odfpy -r "%ROOT%requirements.txt" || goto fail
 call "%ROOT%bin\file-convert.cmd" doctor || goto fail
-if /i "%~1"=="--cli-only" exit /b 0
-call "%ROOT%Build App.cmd" || goto fail
 exit /b 0
 :fail
 echo Setup failed. Check the messages above.

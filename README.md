@@ -10,7 +10,7 @@ File Convert converts local files in mixed batches. Add files, choose a destinat
 
 ![A completed batch with a failed file selected and a one-file retry available](docs/screenshots/rust-results.png)
 
-Run `cargo run --locked --release` from this checkout. This opens the native Rust conversion queue on the host. Use `cargo run --locked --release -- --help` for the JSON command-line entry points. Once built, the binary can be opened directly.
+On Windows, double-click **Open File Convert.cmd** for the new blue interface. On any supported system, run `cargo run --locked --release` from this checkout. Cargo builds on the first run and reuses the build on later runs. The Windows source launcher keeps the build cache outside the checkout. Use `cargo run --locked --release -- --help` for the JSON command-line entry points.
 
 For headless work, add `--no-default-features` before `--` to skip desktop dependencies.
 
@@ -22,47 +22,11 @@ cargo run --locked --release -- convert sample.mov --to mp4 --output-dir exports
 
 The Rust implementation supports exact copies and the listed image, audio, and video routes. FFmpeg must be available on PATH for encoding. Copies keep the original extension and bytes. The Rust command refuses output collisions and publishes only completed files. The queue paints before probing any conversion engines, virtualizes rows, and dispatches conversions off the UI thread. Select a row to see its details without changing the queue's position. A retry processes the remaining files. Changing the format or destination prepares a new batch.
 
-The legacy Windows launcher below covers document, PDF, spreadsheet, mixed-manifest, and configuration features while these are being ported. The Rust preview uses separate Cargo entry points and does not change the installed app.
+## Additional conversion formats
 
-## Legacy Windows setup and launch
+The Windows compatibility CLI covers advanced document, PDF, spreadsheet, mixed manifest, and media options while those routes are being ported to Rust.
 
-Use 64-bit Windows with Python 3.12 and the Python launcher (`py -3.12`). FFmpeg and FFprobe on PATH provide video and audio conversion. Setup installs the pinned dependencies, including Pandoc, into the repository's `.venv`. It builds the branded, console-free `File Convert.exe` in `.local/app/File Convert/`. Double-click **Open File Convert.cmd** to start it. You can also launch or pin the executable itself.
-
-```powershell
-.\Setup.cmd
-.\bin\file-convert.cmd doctor --print-json
-```
-
-Use `Setup.cmd --cli-only` for a command-line-only checkout. Close the app before rebuilding with `Build App.cmd`. Keep `_internal` next to the generated executable. Setup writes to the repository's local runtime directories. The application itself converts files locally. Outputs written to a synced folder follow that folder's sync settings.
-
-### Windows app
-
-![A mixed batch ready to convert, with original file sizes and the format picker](docs/screenshots/batch-ready.png)
-
-![A completed mixed batch with its selected result open in Details](docs/screenshots/batch-completed.png)
-
-1. Drop files in the queue, choose **Browse files**, or use **Paste** for Explorer files, absolute paths, an image, or text. Choose the source type when pasting text.
-2. Select one or more files and pick an output extension. The default list shows compatible formats. Search or choose a category to reveal unavailable choices. Select one to see the reason below the list.
-3. Click **Apply format** to use defaults, or open the selected format’s **Options** and click **Apply settings** to queue the customized output. For JPEG, adjust quality and compression settings. For CSV, choose the input and output delimiters. Select multiple files to edit the settings they share. Use **Change** to choose one output folder.
-4. Convert the assigned rows. Select a row, then choose **Details** or press Enter to inspect its result, open its folder, or copy its path. The queue stays in place when you switch views. Use **Open output folder** to open the most recent result folder.
-
-The queue shows **Original size** and **Output size** for each file. A byte-for-byte copy shows its exact size up front. A size marked **≈** is a bit rate estimate. An em dash means the size is unknown until conversion. Finished rows show the measured file size.
-
-The default quality is 100 wherever the output has a quality setting. This is the top of the app’s quality scale for that encoder. JPEG and H.264 still use lossy encoding. Choose a lower quality or a target bit rate where supported when file size matters.
-
-The default destination is a `Converted` folder beside each input. Clipboard inputs default to `Documents\Converted` under the user profile. Use Ctrl+O to add files, Ctrl+F to focus format search, and Ctrl+V to paste. Add folder queues the files directly inside that folder.
-
-### Keep the original format
-
-To keep every extension in a mixed batch, choose **Same**. Search for **Same** when working with a single supported file. Extensionless files keep their names. The app copies bytes for formats without a writer and for structured documents and workbooks where the standard round trip could change content. Apply **Options** when you want to rewrite those files. **Copy unchanged** forces a byte-for-byte copy for any same-format job.
-
-![A mixed batch with Same selected](docs/screenshots/same-format.png)
-
-### Rebuild an MP4
-
-Add the MP4, select **MP4** as the output, and click **Convert**. The defaults rebuild the first video and audio streams as H.264 and AAC, keeping the original frame rate and size where the encoder permits. The app writes a new file and preserves the source. **Skip damaged packets** offers another recovery attempt when the file still contains readable media. Errors that the decoder encounters during a successful rebuild remain available in the result details.
-
-![MP4 video, audio, and recovery options](docs/screenshots/mp4-options.png)
+On 64-bit Windows, install Python 3.12 and run **Setup.cmd** for these CLI routes. It installs the pinned tools, including Pandoc, into the ignored .venv directory. FFmpeg and FFprobe on PATH provide audio and video conversions.
 
 ## Command line
 
@@ -147,19 +111,7 @@ Engine references include [FFmpeg](https://ffmpeg.org/ffmpeg.html), [Pandoc](htt
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-### Desktop design and performance
-
-The Windows shell uses the folded-file mark from `icon.svg` and `icon.ico`, with a dedicated
-`wordmark.png` in the header. `Build App.cmd` bundles the title-bar icon and wordmark and embeds
-the icon in the executable.
-
-Formats and Details occupy the same panel. The marker follows the active view when Windows animations
-are on. Format availability uses the selected source formats and extensions. Repeated selection changes
-with the same capabilities reuse the picker rows. During a batch, the desktop applies worker reports in
-short slices so pointer and keyboard input get time between updates. Check a large fictional batch by
-counting control refreshes and measuring report delivery separately from conversion throughput.
-
-The conversion registry is in `file_convert/formats.py`, route settings are in `file_convert/options.py`, the shared batch planner and executor are in `file_convert/core.py`, and the Windows app is in `file_convert/gui.py`. See [AGENTS.md](AGENTS.md) for verification and the skill sync contract.
+The Rust desktop uses the same planner and executor as the Rust CLI. The broader Windows CLI routes live in file_convert/. See [AGENTS.md](AGENTS.md) for verification and skill synchronization.
 
 ## License
 

@@ -15,11 +15,11 @@ use std::{
 };
 
 static PDFIUM: OnceLock<std::result::Result<Pdfium, String>> = OnceLock::new();
-static PDF_SLOT: Mutex<()> = Mutex::new(());
+pub(crate) static PDF_SLOT: Mutex<()> = Mutex::new(());
 static RASTER_SLOT: Mutex<()> = Mutex::new(());
 const MAX_PIXELS: u64 = 40_000_000;
 
-fn pdfium() -> Result<&'static Pdfium> {
+pub(crate) fn pdfium() -> Result<&'static Pdfium> {
     PDFIUM
         .get_or_init(|| {
             let bindings = if let Some(configured) = std::env::var_os("FILE_CONVERT_PDFIUM") {
@@ -532,7 +532,7 @@ pub(crate) fn convert_image(source: &Path, target: &Path, job: &Job) -> Result<M
         .clone())
 }
 
-fn ranges(expression: &str, maximum: u32) -> Result<(String, u32)> {
+pub(crate) fn ranges(expression: &str, maximum: u32) -> Result<(String, u32)> {
     let expression: String = expression
         .chars()
         .filter(|value| !value.is_whitespace())
@@ -632,14 +632,11 @@ pub(crate) fn convert_pdf(source: &Path, target: &Path, job: &Job) -> Result<Map
                 options.page
             );
             let page = document.pages().get((options.page - 1).try_into()?)?;
-            let scale = options.dpi as f32 / 72.;
-            check_dimensions(
-                (page.width().value * scale).ceil() as u32,
-                (page.height().value * scale).ceil() as u32,
-            )?;
-            let bitmap =
-                page.render_with_config(&PdfRenderConfig::new().scale_page_by_factor(scale))?;
-            let image = resize(bitmap.as_image()?, options.width, options.height);
+            let image = resize(
+                render_pdf_page(&page, options.dpi)?,
+                options.width,
+                options.height,
+            );
             write_image(target, &image, format, options, None)?;
             details.insert("page".into(), options.page.into());
             details.insert("dpi".into(), options.dpi.into());
@@ -648,4 +645,14 @@ pub(crate) fn convert_pdf(source: &Path, target: &Path, job: &Job) -> Result<Map
         }
     }
     Ok(details)
+}
+
+pub(crate) fn render_pdf_page(page: &PdfPage<'_>, dpi: u32) -> Result<DynamicImage> {
+    let scale = dpi as f32 / 72.;
+    check_dimensions(
+        (page.width().value * scale).ceil() as u32,
+        (page.height().value * scale).ceil() as u32,
+    )?;
+    let bitmap = page.render_with_config(&PdfRenderConfig::new().scale_page_by_factor(scale))?;
+    Ok(bitmap.as_image()?)
 }

@@ -16,6 +16,7 @@ File Convert
   file-convert plan|convert FILE ... --to EXT [--output-dir DIR] [--recursive]
   file-convert plan|convert --manifest BATCH.json [--output-dir DIR]
   file-convert plan|convert --stdin --from EXT --to EXT [--name NAME]
+  file-convert pdf-evidence SOURCE.pdf --pdf-pages 2,4-6 -o NEW_DIR [--dpi 150]
 
 Use -o FILE for one exact output, --jobs 1..8 for batch workers, and
 --print-json for the schema-version-1 JSON response. Run formats --from EXT
@@ -77,6 +78,15 @@ fn parse(arguments: &[OsString], operation: &str) -> Result<Arguments> {
     while let Some(argument) = arguments.get(index) {
         let (flag, inline) = split_long_option(argument);
         ensure!(operation != "doctor", "doctor accepts only --print-json.");
+        if operation == "pdf-evidence" {
+            ensure!(
+                matches!(
+                    flag.to_str(),
+                    Some("--" | "--pdf-pages" | "--dpi" | "-o" | "--output")
+                ) || !flag.as_encoded_bytes().starts_with(b"-"),
+                "Use pdf-evidence SOURCE.pdf --pdf-pages 2,4-6 -o NEW_DIR [--dpi 150]."
+            );
+        }
         if operation == "formats" {
             ensure!(
                 matches!(flag.to_str(), Some("--from" | "--search")),
@@ -247,6 +257,28 @@ fn run(command: &str, arguments: &[OsString]) -> Result<(u8, Value)> {
             json!({ "formats": batch::describe_formats(args.source.as_deref(), &args.search) })
         }
         "doctor" => json!({ "engines": batch::describe_tools() }),
+        "pdf-evidence" => {
+            ensure!(args.paths.len() == 1, "Provide one source PDF.");
+            let output = args
+                .output
+                .as_deref()
+                .context("Provide a new output directory with -o.")?;
+            let selection = args
+                .options
+                .get("pdf_pages")
+                .and_then(Value::as_str)
+                .context("Select PDF pages with --pdf-pages, for example 2,4-6.")?;
+            let dpi = u32::try_from(
+                args.options
+                    .get("dpi")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(150),
+            )
+            .context("Enter a resolution from 36 to 600 DPI.")?;
+            let evidence =
+                file_convert::pdf_evidence::create(&args.paths[0], selection, output, dpi)?;
+            json!({"output": output, "receipt": output.join("evidence.json"), "evidence": evidence})
+        }
         "plan" | "convert" => {
             let perform = command == "convert";
             let requests = requests(&mut args, perform)?;
@@ -275,6 +307,9 @@ fn run(command: &str, arguments: &[OsString]) -> Result<(u8, Value)> {
 fn print_human(report: &Value) {
     if let Some(error) = report["error"].as_str() {
         eprintln!("{error}");
+    }
+    if let Some(receipt) = report["receipt"].as_str() {
+        println!("Saved PDF evidence receipt at {receipt}");
     }
     if let Some(items) = report["results"].as_array() {
         for item in items {

@@ -313,6 +313,43 @@ fn pdf_document_text_and_page_operations_use_native_engines() {
             .unwrap()
             .contains("Ždral")
     );
+    let (_, receipt) = cli(
+        root.path(),
+        &[
+            "pdf-evidence",
+            "story.pdf",
+            "--pdf-pages",
+            "2,1,2",
+            "-o",
+            "evidence",
+        ],
+    );
+    assert_eq!(receipt["ok"], true, "{receipt}");
+    assert_eq!(receipt["evidence"]["pages"][0]["page"], 2);
+    assert_eq!(receipt["evidence"]["pages"][1]["page"], 1);
+    assert_eq!(receipt["evidence"]["pages"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        receipt["evidence"]["source_sha256"].as_str().unwrap().len(),
+        64
+    );
+    assert!(root.path().join("evidence/evidence.json").is_file());
+    assert!(
+        fs::read(root.path().join("evidence/page-002.png"))
+            .unwrap()
+            .starts_with(b"\x89PNG")
+    );
+    let (_, failure) = cli(
+        root.path(),
+        &[
+            "pdf-evidence",
+            "story.pdf",
+            "--pdf-pages",
+            "2",
+            "-o",
+            "evidence",
+        ],
+    );
+    assert_eq!(failure["ok"], false);
 }
 
 #[test]

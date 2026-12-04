@@ -8,6 +8,7 @@ mod heif;
 mod image_file;
 mod media;
 mod options;
+pub mod pdf_evidence;
 mod registry;
 mod text;
 

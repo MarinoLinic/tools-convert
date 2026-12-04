@@ -59,6 +59,7 @@ $convert = '.\bin\file-convert.cmd'
 & $convert plan 'C:/Inputs/Photo.png' 'C:/Inputs/Sketch.tiff' --to webp --output-dir 'C:/Exports' --print-json
 & $convert convert 'C:/Inputs/Photo.png' 'C:/Inputs/Sketch.tiff' --to webp --output-dir 'C:/Exports' --print-json
 & $convert convert 'C:/Inputs/Report.pdf' --to png --page 3 --dpi 180 -o 'C:/Exports/Page 3.png'
+& $convert pdf-evidence 'C:/Inputs/Report.pdf' --pdf-pages '2,4-6' -o 'C:/Exports/Report evidence' --print-json
 & $convert convert 'C:/Inputs/Inventory.xlsx' --to jsonl --sheet 'Stock' --print-json
 & $convert convert 'C:/Inputs/Photos' --recursive --to jpg --output-dir 'C:/Exports'
 ```
@@ -83,6 +84,12 @@ Dimensions preserve aspect ratio. Two dimensions define the available size, and 
 Same-format media jobs perform a fresh encode. Recovery can export only the parts FFmpeg can read, and an MP4 without readable container information may fail. Completed exports report codec, size, frame rate, and audio details as applicable.
 
 Use `--stdin --from EXT --to EXT` for up to 16 MiB of content. `--name` sets the output basename. Use UTF-8 input unless `--encoding` specifies another codec. On Windows PowerShell, set `$OutputEncoding = [Text.UTF8Encoding]::new($false)` before piping strings with non-ASCII characters.
+
+### PDF evidence receipts
+
+Use **pdf-evidence** when a quote, table, or footnote needs a durable source reference. The receipt includes a PNG and an unedited UTF-8 text file per selected page, a Markdown page index, and **evidence.json** with the local source path, byte count, SHA-256 digest, PDF page count, and page positions and labels. Page positions start at 1. The input order is preserved and repeated selections appear once. Pages without selectable text still produce a PNG and are marked **no_selectable_text**.
+
+The destination must be a new folder. Each receipt supports up to 40 selected pages and 256 MiB of rendered evidence. Default resolution is 150 DPI and **--dpi** accepts 36 to 600 subject to the raster size limit. Use the images to confirm the printed numbering, table columns, and footnotes when PDF text order is ambiguous. Receipts stay local and contain original source text and paths.
 
 ### Mixed batches for AI and scripts
 

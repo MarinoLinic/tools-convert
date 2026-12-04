@@ -1,6 +1,6 @@
 ---
 name: file-convert
-description: Convert local files and mixed batches. Use for image, video, audio, document, ebook, PDF, spreadsheet, structured-data, or source-text format conversions, including directory batches and clipboard or stdin content.
+description: Convert local files and mixed batches, or create PDF evidence receipts with selected page images, verbatim selectable text, and source provenance. Supports media, documents, ebooks, spreadsheets, data, and source text.
 ---
 
 # File Convert
@@ -11,6 +11,7 @@ On Windows, call the Rust CLI from the project checkout. `$convert = (Resolve-Pa
 & $convert formats --from mp4 --search mp4 --print-json
 & $convert convert 'C:/Inputs/Folder' --to same --recursive --print-json
 & $convert convert 'C:/Inputs/report.pdf' --to same --pdf-pages '2,4-6' --print-json
+& $convert pdf-evidence 'C:/Inputs/report.pdf' --pdf-pages '2,4-6' -o 'C:/Exports/Report evidence' --print-json
 & $convert convert 'C:/Inputs/clip.mp4' --to mp4 --print-json
 & $convert plan 'C:/Inputs/report.docx' --to epub --output-dir 'C:/Exports' --print-json
 & $convert convert 'C:/Inputs/report.docx' --to epub --output-dir 'C:/Exports' --print-json
@@ -18,6 +19,8 @@ On Windows, call the Rust CLI from the project checkout. `$convert = (Resolve-Pa
 ```
 
 Use `formats --from EXT --print-json` to check the route and its `options` (types, choices, and ranges). Use the default H.264/AAC MP4 rebuild for ordinary same-format repair. Add `--recover` to skip packets FFmpeg identifies as damaged. Decoder warnings can accompany a usable result, and a file without readable streams or container information may fail. Where the route offers a quality setting, its default is 100 on the encoder’s quality scale. Use `plan` for destinations and compatibility, then read every `results[]` status and output from `convert`. Results include `source_bytes` when readable. Copy plans include the exact projected size in `estimated_bytes` when available. Completed jobs return measured `bytes`. Exit 1 allows mixed success and failure. Existing files are preserved. An explicit `-o FILE` refuses collisions. A directory or implicit destination adds numbered suffixes.
+
+Use `pdf-evidence` for exact source references to PDF tables, footnotes, and quotations. The new folder holds the original PDF positions, source SHA-256, page PNGs, and verbatim text. Use PNGs to verify the layout and read image-only pages, which are flagged in the receipt.
 
 Use `--to same` to preserve each input extension, including extensionless and unknown files. Copies are byte-for-byte where a writer is unavailable or copying is the safe default. Use `--copy` to force an exact copy of any same-format source. For mixed targets, or several pages or worksheets of one input, use a version 1 JSON manifest. Relative paths are relative to the manifest. Use underscore names for options such as `audio_codec` in the manifest. Read the repository `README.md` for keys and engine limits. Worksheet exports are value-only, PDF-to-image selects a page, image output selects a frame, and document-to-PDF uses text with fresh pagination. PDF-to-text requires selectable text. Never relabel an unsupported format as a conversion.
 

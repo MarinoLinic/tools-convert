@@ -143,4 +143,4 @@ See [AGENTS.md](AGENTS.md) for verification, screenshot capture and public-sourc
 
 ## License
 
-[MIT](LICENSE).
+[MITNC-1.0](LICENSE).
